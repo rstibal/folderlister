@@ -1,0 +1,60 @@
+# FolderLister
+
+Adds two commands to the Windows right-click menu for folders and drives:
+
+- **List folder contents to file...** lists every file and subfolder, at all levels, with size and modified date.
+- **List archive contents to file...** finds every archive in the folder and its subfolders, and lists what is inside each one. Nothing is extracted.
+
+Both ask where to save, and write a CSV for Excel or a plain text file.
+
+## Install
+
+There is no ready-made download yet, so build it first:
+
+1. Install the [.NET SDK](https://dotnet.microsoft.com/download) and [7-Zip](https://www.7-zip.org).
+2. Run the build script:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\build.ps1
+   ```
+
+3. Open `dist\FolderLister.exe` and choose **Add to right-click menu**.
+
+It installs for your user only, without admin rights. On Windows 11 the commands are under **Show more options** (or Shift + right-click). Remove it from Windows Settings > Apps, or with the **Remove** button.
+
+The built program needs only Windows 10 or 11. To put it on another PC, copy the whole `dist` folder.
+
+## Which archives it finds
+
+ZIP, RAR, 7z, TAR, GZ, BZ2, XZ, ZST, Z, CAB, ISO, WIM, ARJ, LZH, CPIO, RPM, DEB, XAR and SquashFS are recognised by their contents, so a renamed file is still found. LZMA and DMG files are recognised by extension.
+
+Office documents, `.jar`, `.apk` and similar files are ZIP archives inside, so they are listed too.
+
+## Good to know
+
+- Archives inside other archives are listed but not opened. The exception is a TAR inside a compressed file, such as `.tar.gz`.
+- `.exe` installers and self-extracting archives are not opened.
+- Damaged and password-protected archives are noted in the report. If only the contents are encrypted, the file names are still listed.
+- Online-only cloud files (OneDrive and similar) are not opened, because that would download them.
+- Junctions and symbolic links are listed but not followed.
+- In CSV files, names starting with `=`, `+`, `-` or `@` get a leading `'` so that Excel does not run them as formulas.
+- Excel shows at most 1,048,576 rows. Larger CSV files are complete, but Excel will cut them off.
+
+## Command line
+
+Giving an output file runs without any windows. The exit code is 0 on success and 1 on failure.
+
+```
+FolderLister.exe list     "C:\Some folder" "C:\Reports\files.csv"
+FolderLister.exe archives "C:\Some folder" "C:\Reports\archives.txt"
+FolderLister.exe install   --quiet
+FolderLister.exe uninstall --quiet
+```
+
+## Tests
+
+After building, `tests\run-tests.ps1` creates real archives in a temporary folder and checks the reports.
+
+## 7-Zip
+
+FolderLister reads archives by running [7-Zip](https://www.7-zip.org) by Igor Pavlov, which is licensed under the GNU LGPL with an unRAR restriction. The 7-Zip files are not in this repository; the build script copies them, with their license, from your 7-Zip installation.
