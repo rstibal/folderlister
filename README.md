@@ -9,20 +9,22 @@ Both ask where to save, and write a CSV for Excel or a plain text file.
 
 ## Install
 
-There is no ready-made download yet, so build it first:
+1. Download the ZIP from the [latest release](https://github.com/rstibal/folderlister/releases/latest) and extract all of it.
+2. Open `FolderLister.exe` and choose **Add to right-click menu**. You can delete the extracted folder afterwards.
 
-1. Install the [.NET SDK](https://dotnet.microsoft.com/download) and [7-Zip](https://www.7-zip.org).
-2. Run the build script:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\build.ps1
-   ```
-
-3. Open `dist\FolderLister.exe` and choose **Add to right-click menu**.
+The program is not code-signed, so Windows may show a SmartScreen warning the first time.
 
 It installs for your user only, without admin rights. On Windows 11 the commands are under **Show more options** (or Shift + right-click). Remove it from Windows Settings > Apps, or with the **Remove** button.
 
-The built program needs only Windows 10 or 11. To put it on another PC, copy the whole `dist` folder.
+It needs only Windows 10 or 11 (64-bit).
+
+## Build it yourself
+
+Install the [.NET SDK](https://dotnet.microsoft.com/download) and [7-Zip](https://www.7-zip.org), then run this. The program ends up in `dist`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
 
 ## Which archives it finds
 
@@ -57,4 +59,4 @@ After building, `tests\run-tests.ps1` creates real archives in a temporary folde
 
 ## 7-Zip
 
-FolderLister reads archives by running [7-Zip](https://www.7-zip.org) by Igor Pavlov, which is licensed under the GNU LGPL with an unRAR restriction. The 7-Zip files are not in this repository; the build script copies them, with their license, from your 7-Zip installation.
+FolderLister reads archives by running [7-Zip](https://www.7-zip.org) by Igor Pavlov, which is licensed under the GNU LGPL with an unRAR restriction. The release ZIP includes unmodified copies of `7z.exe` and `7z.dll` with their license; their source code is at [7-zip.org](https://www.7-zip.org/download.html). They are not in this repository: the build script copies them from your 7-Zip installation.
