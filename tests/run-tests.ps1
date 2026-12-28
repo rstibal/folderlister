@@ -10,8 +10,10 @@ $script:failed = 0
 function Assert-That([string]$Name, [bool]$Ok) {
     if ($Ok) { Write-Host "  ok    $Name" } else { Write-Host "  FAIL  $Name" -ForegroundColor Red; $script:failed++ }
 }
-function Invoke-Lister([string]$Verb, [string]$Folder, [string]$Output) {
-    $p = Start-Process $exe -ArgumentList $Verb, "`"$Folder\.`"", "`"$Output`"" -Wait -PassThru
+function Invoke-Lister([string]$Verb, [string]$Folder, [string]$Output, [string]$Format) {
+    $arguments = @($Verb, "`"$Folder\.`"", "`"$Output`"")
+    if ($Format) { $arguments += $Format }
+    $p = Start-Process $exe -ArgumentList $arguments -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "FolderLister $Verb exited with $($p.ExitCode)" }
 }
 function Invoke-7z { & $7z @args | Out-Null; if ($LASTEXITCODE -ne 0) { throw "7z failed: $args" } }
@@ -99,6 +101,24 @@ try {
 
     Invoke-Lister archives $data "$work\arc.txt"
     Assert-That 'writes a text version' ((Get-Content "$work\arc.txt" -Raw -Encoding UTF8) -match '=== seven\.jpg  \[7z\]')
+
+    Write-Host 'Other formats'
+    Invoke-Lister list $data "$work\names.txt" list
+    $names = Get-Content "$work\names.txt" -Encoding UTF8
+    Assert-That 'simple list has one bare path per entry' ($names.Count -eq $list.Count -and $names -contains 'deep\er\renamed.dat' -and $names -contains 'empty\')
+    Invoke-Lister archives $data "$work\arcnames.txt" list
+    $names = Get-Content "$work\arcnames.txt" -Encoding UTF8
+    Assert-That 'simple archive list has one path per item' ($names.Count -eq $arc.Count -and $names -contains 'seven.jpg\hello.txt')
+    Assert-That 'simple archive list keeps the notes' (@($names | Where-Object { $_ -like 'broken.zip  (Could not be opened*' }).Count -eq 1)
+
+    # & is legal in file names and must be escaped; the page is also valid XML, so parse it to check.
+    [IO.File]::WriteAllText("$data\this & that.txt", 'x')
+    Invoke-Lister list $data "$work\list.html"
+    $page = [xml](((Get-Content "$work\list.html" -Raw -Encoding UTF8) -replace '<!DOCTYPE html>', '') -replace '<meta charset="utf-8">', '')
+    Assert-That 'web page has a row per entry' (@($page.html.body.table.tbody.tr).Count -eq $list.Count + 1)
+    Assert-That 'web page escapes names' (@($page.html.body.table.tbody.tr | Where-Object { $_.td[1] -eq 'this & that.txt' }).Count -eq 1)
+    Invoke-Lister archives $data "$work\arc.html"
+    Assert-That 'archive web page lists items' ((Get-Content "$work\arc.html" -Raw -Encoding UTF8) -match '<td>seven\.jpg</td><td>7z</td><td>File</td><td>hello\.txt</td>')
 
     Invoke-Lister list $data "$data\inside.csv"
     Assert-That 'report saved in the folder leaves itself out' (@(Import-Csv "$data\inside.csv" | Where-Object Path -like 'inside.csv*').Count -eq 0)

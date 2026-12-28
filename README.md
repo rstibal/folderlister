@@ -5,7 +5,12 @@ Adds two commands to the Windows right-click menu for folders and drives:
 - **List folder contents to file...** lists every file and subfolder, at all levels, with size and modified date.
 - **List archive contents to file...** finds every archive in the folder and its subfolders, and lists what is inside each one. Nothing is extracted.
 
-Both ask where to save, and write a CSV for Excel or a plain text file.
+Both ask where to save. Pick the kind of file under **Save as type**:
+
+- **CSV file for Excel**
+- **Simple list, names only**: plain text, one path per line
+- **Text with sizes and dates**
+- **Web page**: a table to open in a browser or print
 
 ## Install
 
@@ -44,11 +49,12 @@ Office documents, `.jar`, `.apk` and similar files are ZIP archives inside, so t
 
 ## Command line
 
-Giving an output file runs without any windows. The exit code is 0 on success and 1 on failure.
+Giving an output file runs without any windows. The format follows the extension (`.csv`, `.txt`, `.html`), or add `csv`, `text`, `list` or `html` at the end. The exit code is 0 on success and 1 on failure.
 
 ```
 FolderLister.exe list     "C:\Some folder" "C:\Reports\files.csv"
 FolderLister.exe archives "C:\Some folder" "C:\Reports\archives.txt"
+FolderLister.exe list     "C:\Some folder" "C:\Reports\names.txt" list
 FolderLister.exe install   --quiet
 FolderLister.exe uninstall --quiet
 ```

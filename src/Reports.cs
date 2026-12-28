@@ -2,14 +2,23 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace FolderLister
 {
+    internal enum ReportFormat
+    {
+        Csv,
+        Text,   // readable text with sizes and dates
+        List,   // paths only, one per line
+        Html
+    }
+
     /// <summary>
-    /// Writes the two reports, as CSV when the file name ends in .csv and as readable text otherwise.
+    /// Writes the two reports in any of the formats.
     /// The report is built in a ".partial" file, so cancelling never damages an existing one.
     /// </summary>
     internal sealed class Report
@@ -19,19 +28,21 @@ namespace FolderLister
         private readonly string root;
         private readonly string outputPath;
         private readonly string partialPath;
-        private readonly bool csv;
+        private readonly ReportFormat format;
+        private readonly bool table;   // CSV and HTML share the same rows and columns
         private readonly Action<string> progress;
         private readonly CancellationToken cancel;
         private TextWriter writer;
 
         public string Summary { get; private set; }
 
-        public Report(string root, string outputPath, Action<string> progress, CancellationToken cancel)
+        public Report(string root, string outputPath, ReportFormat format, Action<string> progress, CancellationToken cancel)
         {
             this.root = root;
             this.outputPath = Path.GetFullPath(outputPath);
             partialPath = this.outputPath + ".partial";
-            csv = string.Equals(Path.GetExtension(outputPath), ".csv", StringComparison.OrdinalIgnoreCase);
+            this.format = format;
+            table = format == ReportFormat.Csv || format == ReportFormat.Html;
             this.progress = progress;
             this.cancel = cancel;
         }
@@ -41,8 +52,7 @@ namespace FolderLister
             Write(() =>
             {
                 long files = 0, folders = 0, bytes = 0, problems = 0;
-                if (csv) Row("Type", "Path", "Name", "Extension", "Size (bytes)", "Modified", "Note");
-                else Heading("Contents of " + root);
+                Begin("Contents of " + root, "Type", "Path", "Name", "Extension", "Size (bytes)", "Modified", "Note");
 
                 foreach (FsEntry entry in FolderWalker.Walk(root))
                 {
@@ -57,7 +67,7 @@ namespace FolderLister
                     string path = Relative(entry.FullPath);
                     string size = entry.IsFolder ? "" : entry.Size.ToString(CultureInfo.InvariantCulture);
                     string modified = Format(entry.Modified);
-                    if (csv)
+                    if (table)
                         Row(entry.IsFolder ? "Folder" : "File", path, entry.Name,
                             entry.IsFolder ? "" : Path.GetExtension(entry.Name), size, modified, note);
                     else
@@ -77,8 +87,8 @@ namespace FolderLister
             Write(() =>
             {
                 long scanned = 0, archives = 0, items = 0, problems = 0, onlineOnly = 0;
-                if (csv) Row("Archive", "Archive format", "Item type", "Item path", "Size (bytes)", "Packed size (bytes)", "Modified", "Encrypted", "Note");
-                else Heading("Contents of archives in " + root);
+                Begin("Contents of archives in " + root,
+                    "Archive", "Archive format", "Item type", "Item path", "Size (bytes)", "Packed size (bytes)", "Modified", "Encrypted", "Note");
 
                 foreach (FsEntry entry in FolderWalker.Walk(root))
                 {
@@ -104,10 +114,10 @@ namespace FolderLister
                         continue;
                     }
 
-                    string format;
+                    string archiveFormat;
                     try
                     {
-                        format = ArchiveDetector.Detect(entry.FullPath);
+                        archiveFormat = ArchiveDetector.Detect(entry.FullPath);
                     }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                     {
@@ -115,29 +125,29 @@ namespace FolderLister
                         ArchiveNote(path, "", "Could not read file: " + e.Message.Replace(@"\\?\", ""));
                         continue;
                     }
-                    if (format == null && !ArchiveDetector.HasArchiveExtension(entry.Name)) continue;
+                    if (archiveFormat == null && !ArchiveDetector.HasArchiveExtension(entry.Name)) continue;
 
                     archives++;
                     if (IsLaterVolume(entry.FullPath))
                     {
-                        ArchiveNote(path, format, "Later part of a multi-part archive: see the first part");
+                        ArchiveNote(path, archiveFormat, "Later part of a multi-part archive: see the first part");
                         continue;
                     }
 
-                    if (!csv)
+                    if (format == ReportFormat.Text)
                     {
                         writer.WriteLine();
-                        writer.WriteLine("=== " + OneLine(path) + (format == null ? "" : "  [" + format + "]"));
+                        writer.WriteLine("=== " + OneLine(path) + (archiveFormat == null ? "" : "  [" + archiveFormat + "]"));
                     }
                     long before = items;
                     ArchiveResult result = sevenZip.List(entry.FullPath, item =>
                     {
                         items++;
-                        if (csv)
-                            Row(path, format ?? "", item.IsFolder ? "Folder" : "File", item.Path, item.IsFolder ? "" : item.Size,
+                        if (table)
+                            Row(path, archiveFormat ?? "", item.IsFolder ? "Folder" : "File", item.Path, item.IsFolder ? "" : item.Size,
                                 item.PackedSize, item.Modified, item.Encrypted ? "Yes" : "", "");
                         else
-                            TextRow(item.IsFolder ? "" : item.Size, item.Modified, item.Path + (item.IsFolder ? "\\" : ""),
+                            TextRow(item.IsFolder ? "" : item.Size, item.Modified, (format == ReportFormat.List ? path + "\\" : "") + item.Path + (item.IsFolder ? "\\" : ""),
                                     item.Encrypted ? "encrypted" : "");
                     }, cancel);
 
@@ -146,8 +156,8 @@ namespace FolderLister
                     else if (items == before) note = "Empty archive";
                     if (note != null)
                     {
-                        if (csv) ArchiveNote(path, format, note);
-                        else writer.WriteLine("    ** " + note);
+                        if (format == ReportFormat.Text) writer.WriteLine("    ** " + note);
+                        else ArchiveNote(path, archiveFormat, note);
                     }
                 }
 
@@ -165,11 +175,7 @@ namespace FolderLister
                 using (writer = new StreamWriter(partialPath, false, new UTF8Encoding(true)))
                 {
                     body();
-                    if (!csv)
-                    {
-                        writer.WriteLine();
-                        writer.WriteLine(Summary);
-                    }
+                    End();
                 }
                 File.Delete(outputPath);
                 File.Move(partialPath, outputPath);
@@ -185,9 +191,14 @@ namespace FolderLister
 
         private void ArchiveNote(string path, string format, string note)
         {
-            if (csv)
+            if (table)
             {
                 Row(path, format ?? "", "", "", "", "", "", "", note);
+                return;
+            }
+            if (this.format == ReportFormat.List)
+            {
+                TextRow("", "", path, note);
                 return;
             }
             writer.WriteLine();
@@ -195,23 +206,66 @@ namespace FolderLister
             writer.WriteLine("    ** " + note);
         }
 
-        private void Heading(string title)
+        private void Begin(string title, params string[] columns)
         {
-            writer.WriteLine(title);
-            writer.WriteLine("Created " + DateTime.Now.ToString(DateFormat, CultureInfo.InvariantCulture));
-            writer.WriteLine();
+            string created = "Created " + DateTime.Now.ToString(DateFormat, CultureInfo.InvariantCulture);
+            if (format == ReportFormat.Csv)
+            {
+                Row(columns);
+            }
+            else if (format == ReportFormat.Text)
+            {
+                writer.WriteLine(title);
+                writer.WriteLine(created);
+                writer.WriteLine();
+            }
+            else if (format == ReportFormat.Html)
+            {
+                string safeTitle = WebUtility.HtmlEncode(title);
+                writer.WriteLine("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>" + safeTitle + "</title>\n<style>\n"
+                    + "body { font: 14px \"Segoe UI\", sans-serif; margin: 24px; color: #1a1a1a; background: #fff; }\n"
+                    + "h1 { font-size: 20px; }\n"
+                    + "table { border-collapse: collapse; }\n"
+                    + "th, td { text-align: left; vertical-align: top; padding: 4px 10px; border-bottom: 1px solid #ddd; white-space: nowrap; }\n"
+                    + "td.long { white-space: normal; overflow-wrap: anywhere; }\n"
+                    + "th { position: sticky; top: 0; background: #f3f3f3; white-space: nowrap; }\n"
+                    + "</style>\n</head>\n<body>\n<h1>" + safeTitle + "</h1>\n<p>" + created + "</p>\n<table>\n<thead><tr>"
+                    + string.Concat(columns.Select(c => "<th>" + WebUtility.HtmlEncode(c) + "</th>")) + "</tr></thead>\n<tbody>");
+            }
+        }
+
+        private void End()
+        {
+            if (format == ReportFormat.Text)
+            {
+                writer.WriteLine();
+                writer.WriteLine(Summary);
+            }
+            else if (format == ReportFormat.Html)
+            {
+                writer.WriteLine("</tbody>\n</table>\n<p>" + WebUtility.HtmlEncode(Summary) + "</p>\n</body>\n</html>");
+            }
         }
 
         private void TextRow(string size, string modified, string path, string note)
         {
+            string line = OneLine(path) + (note.Length > 0 ? "  (" + note + ")" : "");
+            if (format == ReportFormat.List)
+            {
+                writer.WriteLine(line);
+                return;
+            }
             long bytes;
             if (long.TryParse(size, out bytes)) size = bytes.ToString("N0");
-            writer.WriteLine(size.PadLeft(18) + "  " + modified.PadRight(19) + "  " + OneLine(path) + (note.Length > 0 ? "  (" + note + ")" : ""));
+            writer.WriteLine(size.PadLeft(18) + "  " + modified.PadRight(19) + "  " + line);
         }
 
         private void Row(params string[] cells)
         {
-            writer.WriteLine(string.Join(",", cells.Select(CsvCell)));
+            if (format == ReportFormat.Html)
+                writer.WriteLine("<tr>" + string.Concat(cells.Select(c => (c.Length > 24 ? "<td class=\"long\">" : "<td>") + WebUtility.HtmlEncode(c) + "</td>")) + "</tr>");
+            else
+                writer.WriteLine(string.Join(",", cells.Select(CsvCell)));
         }
 
         private static string CsvCell(string value)

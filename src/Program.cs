@@ -10,8 +10,9 @@ namespace FolderLister
     internal static class Program
     {
         private const string Title = "FolderLister";
+        private static readonly ReportFormat[] SaveChoices = { ReportFormat.Csv, ReportFormat.List, ReportFormat.Text, ReportFormat.Html };
 
-        // FolderLister list|archives <folder> [output file]   (an output file means no windows are shown)
+        // FolderLister list|archives <folder> [output file [csv|text|list|html]]   (an output file means no windows are shown)
         // FolderLister install|uninstall [--quiet]
         // FolderLister                                        (shows the setup window)
         [STAThread]
@@ -42,7 +43,7 @@ namespace FolderLister
                     case "list":
                     case "archives":
                         if (args.Length < 2) throw new ArgumentException("No folder was given.");
-                        return Export(verb == "archives", args[1], silent ? args[2] : null);
+                        return Export(verb == "archives", args[1], silent ? args[2] : null, args.Length > 3 ? args[3] : null);
                     default:
                         throw new ArgumentException("Unknown command: " + args[0]);
                 }
@@ -55,19 +56,23 @@ namespace FolderLister
             }
         }
 
-        private static int Export(bool archives, string folder, string output)
+        private static int Export(bool archives, string folder, string output, string formatName)
         {
             string root = Path.GetFullPath(folder);
             if (root.Length > 3) root = root.TrimEnd('\\');
             if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Folder not found: " + root);
 
+            ReportFormat format;
             if (output != null)
             {
-                Run(new Report(root, output, delegate { }, CancellationToken.None), archives);
+                if (formatName == null) format = FormatFromExtension(output) ?? ReportFormat.Text;
+                else if (!Enum.TryParse(formatName, true, out format) || !Enum.IsDefined(typeof(ReportFormat), format))
+                    throw new ArgumentException("Unknown format: " + formatName);
+                Run(new Report(root, output, format, delegate { }, CancellationToken.None), archives);
                 return 0;
             }
 
-            output = AskWhereToSave(root, archives);
+            output = AskWhereToSave(root, archives, out format);
             if (output == null) return 0;
 
             using (var form = new ProgressForm(archives ? "Listing archive contents" : "Listing folder contents"))
@@ -75,7 +80,7 @@ namespace FolderLister
                 string summary = null;
                 form.Work = (progress, cancel) =>
                 {
-                    var report = new Report(root, output, progress, cancel);
+                    var report = new Report(root, output, format, progress, cancel);
                     Run(report, archives);
                     summary = report.Summary;
                 };
@@ -96,7 +101,19 @@ namespace FolderLister
             else report.WriteFolderContents();
         }
 
-        private static string AskWhereToSave(string root, bool archives)
+        private static ReportFormat? FormatFromExtension(string path)
+        {
+            switch (Path.GetExtension(path).ToLowerInvariant())
+            {
+                case ".csv": return ReportFormat.Csv;
+                case ".txt": return ReportFormat.Text;
+                case ".htm":
+                case ".html": return ReportFormat.Html;
+                default: return null;
+            }
+        }
+
+        private static string AskWhereToSave(string root, bool archives, out ReportFormat format)
         {
             string name = Path.GetFileName(root);
             if (name.Length == 0) name = "Drive " + root.Substring(0, 1); // C:\ has no folder name
@@ -104,12 +121,23 @@ namespace FolderLister
             {
                 Title = archives ? "Save archive contents list" : "Save folder contents list",
                 FileName = name + (archives ? " - archive contents" : " - folder contents"),
-                Filter = "CSV file for Excel (*.csv)|*.csv|Text file (*.txt)|*.txt",
+                // Same order as SaveChoices below.
+                Filter = "CSV file for Excel (*.csv)|*.csv|Simple list, names only (*.txt)|*.txt|" +
+                         "Text with sizes and dates (*.txt)|*.txt|Web page (*.html)|*.html",
                 DefaultExt = "csv",
                 AddExtension = true,
                 OverwritePrompt = true
             })
-                return dialog.ShowDialog() == DialogResult.OK ? dialog.FileName : null;
+            {
+                bool ok = dialog.ShowDialog() == DialogResult.OK;
+                format = SaveChoices[dialog.FilterIndex - 1];
+
+                // Someone can type "report.html" while another type is selected; the name they typed wins.
+                ReportFormat? typed = ok ? FormatFromExtension(dialog.FileName) : null;
+                bool isText = format == ReportFormat.List || format == ReportFormat.Text;
+                if (typed.HasValue && !(typed == ReportFormat.Text && isText)) format = typed.Value;
+                return ok ? dialog.FileName : null;
+            }
         }
 
         private static void Info(string message)
